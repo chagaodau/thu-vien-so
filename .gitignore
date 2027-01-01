@@ -1,0 +1,35 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+credentials*
+*secret*
+*token*
+
+# User books and private data
+books/
+comics/
+library-data/
+*.epub
+*.mobi
+*.azw
+*.azw3
+*.cbz
+*.cbr
+*.pdf
+
+# Local build and editor files
+node_modules/
+dist/
+build/
+.cache/
+.DS_Store
+.idea/
+.vscode/
+
+# Internal AI work packages and raw usage
+*-raw.json
+goi-claude-*.md
+claude-*-raw.json
