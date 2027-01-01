@@ -17,6 +17,16 @@ Dự án đang ở giai đoạn **nguyên mẫu và đặc tả MVP**. Nguyên m
 - Đồng bộ tiến độ và bản tải trên thiết bị qua kho cloud của người dùng.
 - Không cần Calibre, không máy chủ trung tâm giữ sách.
 
+## Kiểm chứng OAuth thật
+
+Trang [`oauth/`](oauth/) là vòng kiểm chứng thật độc lập, không phải nguyên mẫu mô phỏng. Khi đã cấu hình Client ID riêng, trang có thể đăng nhập Google Drive bằng GIS token flow hoặc OneDrive bằng Authorization Code + PKCE, chọn/khởi tạo thư mục gốc, liệt kê và upload → tải lại → xóa một file văn bản kiểm tra. Chưa có Client ID thì nút đăng nhập bị vô hiệu; không có thông tin đăng nhập giả.
+
+- Kiến trúc và giới hạn: [`docs/oauth-architecture.md`](docs/oauth-architecture.md)
+- Kiểm tra lõi: chạy `node --test tests/`
+- Root GitHub Pages chuyển callback OneDrive có `code` + `state` sang `oauth/`, còn truy cập bình thường vẫn mở `prototype/`.
+
+Tự triển khai: tạo OAuth client riêng, đăng ký đúng origin/redirect URI HTTPS của bản triển khai, rồi nhập Client ID trên trang OAuth hoặc điền vào `oauth/config.js`. Google dùng Web client ID cho GIS; OneDrive dùng SPA redirect URI. Không đưa client secret, API key hoặc token vào repository. Google vòng này chưa có Picker nên chưa chọn tùy ý thư mục có sẵn; OneDrive khóa mọi thao tác trong root đã chọn.
+
 ## Tài liệu và nguyên mẫu
 
 - Đặc tả MVP: [`docs/dac-ta-mvp-thu-vien-so-v1.4.md`](docs/dac-ta-mvp-thu-vien-so-v1.4.md)
