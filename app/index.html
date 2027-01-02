@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Thư Viện Số</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div>
+        <div class="brand">Thư Viện Số</div>
+        <div class="brand-sub">Thư phòng ấm</div>
+      </div>
+      <div class="header-actions">
+        <span id="accountName" class="account-name" hidden></span>
+        <button id="logoutButton" class="button button-dark" type="button" hidden>Đăng xuất</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <section id="loginView" class="login-view" aria-labelledby="loginTitle">
+      <div class="paper-card login-card">
+        <p class="eyebrow">Gói 1 · Pilot</p>
+        <h1 id="loginTitle">Thư viện riêng của bạn</h1>
+        <p>
+          Sách và truyện được lưu trong Google Drive của tài khoản đang đăng nhập.
+          Ứng dụng chỉ dùng quyền giới hạn <code>drive.file</code>.
+        </p>
+        <button id="loginButton" class="button button-primary" type="button">
+          Đăng nhập Google
+        </button>
+        <p id="loginMessage" class="status-text" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="libraryView" hidden aria-labelledby="libraryTitle">
+      <div class="library-heading">
+        <div>
+          <p class="eyebrow">Thư phòng ấm</p>
+          <h1 id="libraryTitle">Thư viện của bạn</h1>
+          <p id="librarySubheading" class="muted">Đang chuẩn bị thư viện…</p>
+        </div>
+        <button id="addButton" class="button button-primary" type="button">+ Thêm</button>
+      </div>
+
+      <div id="libraryStatus" class="status-box" aria-live="polite"></div>
+
+      <div class="toolbar">
+        <label class="search-label">
+          <span class="visually-hidden">Tìm kiếm</span>
+          <input id="searchInput" type="search" placeholder="Tìm tên sách hoặc tác giả">
+        </label>
+
+        <label>
+          <span class="visually-hidden">Lọc loại</span>
+          <select id="kindFilter">
+            <option value="">Tất cả</option>
+            <option value="book">Sách</option>
+            <option value="comic">Truyện Tranh</option>
+          </select>
+        </label>
+
+        <button id="retryButton" class="button button-secondary" type="button" hidden>
+          Thử lại
+        </button>
+      </div>
+
+      <div id="emptyState" class="empty-state" hidden>
+        <h2>Thư viện còn trống</h2>
+        <p>Thêm EPUB hoặc CBZ đầu tiên của bạn.</p>
+        <button id="emptyAddButton" class="button button-primary" type="button">Thêm sách</button>
+      </div>
+
+      <div id="libraryGrid" class="library-grid"></div>
+    </section>
+
+    <section id="uploadView" hidden aria-labelledby="uploadTitle">
+      <div class="paper-card form-card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Bổ sung vào thư viện</p>
+            <h1 id="uploadTitle">Thêm EPUB hoặc CBZ</h1>
+          </div>
+          <button id="cancelUploadButton" class="button button-secondary" type="button">
+            Quay lại
+          </button>
+        </div>
+
+        <label class="file-picker">
+          <span>Chọn file</span>
+          <input id="fileInput" type="file" accept=".epub,.cbz,application/epub+zip,application/vnd.comicbook+zip">
+        </label>
+
+        <p id="fileValidation" class="status-text" aria-live="polite"></p>
+
+        <form id="metadataForm" hidden>
+          <div class="form-grid">
+            <label>
+              Tựa đề
+              <input id="titleInput" name="title" maxlength="1000" required>
+            </label>
+            <label>
+              Tác giả
+              <input id="authorInput" name="author" maxlength="1000">
+            </label>
+            <label>
+              Loại
+              <select id="typeInput" name="type">
+                <option value="book">Sách</option>
+                <option value="comic">Truyện Tranh</option>
+              </select>
+            </label>
+            <label>
+              Tập
+              <input id="volumeInput" name="volume" maxlength="100">
+            </label>
+          </div>
+
+          <label id="introductionField">
+            Giới thiệu
+            <textarea id="introductionInput" name="introduction" maxlength="20000" rows="6"></textarea>
+          </label>
+
+          <div class="form-actions">
+            <button id="uploadButton" class="button button-primary" type="submit">
+              Lưu vào thư viện
+            </button>
+          </div>
+          <p id="uploadStatus" class="status-text" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="readerView" hidden aria-labelledby="readerTitle">
+      <div class="reader-toolbar">
+        <button id="readerBackButton" class="button button-dark" type="button">← Thư viện</button>
+        <strong id="readerTitle">Đang mở…</strong>
+        <div class="reader-controls">
+          <label id="epubChapterControl" hidden>
+            Mục
+            <select id="chapterSelect"></select>
+          </label>
+          <label id="fontControl" hidden>
+            Cỡ chữ
+            <input id="fontSizeInput" type="range" min="80" max="140" value="100">
+          </label>
+          <label id="directionControl" hidden>
+            Chiều
+            <select id="directionSelect">
+              <option value="ltr">Trái → phải</option>
+              <option value="rtl">Phải → trái</option>
+            </select>
+          </label>
+          <button id="zoomButton" class="button button-dark" type="button" hidden>100%</button>
+          <button id="fullscreenButton" class="button button-dark" type="button">Toàn màn hình</button>
+        </div>
+      </div>
+
+      <div id="readerStatus" class="status-box" aria-live="polite"></div>
+
+      <article id="epubReader" class="epub-reader" tabindex="0" hidden></article>
+
+<div id="epubNavigation" class="reader-navigation" hidden>
+  <button id="epubPreviousButton" class="button button-secondary" type="button">
+    ← Trước
+  </button>
+  <span id="epubChapterCounter"></span>
+  <button id="epubNextButton" class="button button-secondary" type="button">
+    Sau →
+  </button>
+</div>
+
+      <div id="cbzReader" class="cbz-reader" hidden>
+        <div class="cbz-stage">
+          <img id="cbzImage" alt="">
+        </div>
+        <div id="readerNavigation" class="reader-navigation">
+          <button id="previousButton" class="button button-secondary" type="button">← Trước</button>
+          <span id="pageCounter"></span>
+          <button id="nextButton" class="button button-secondary" type="button">Sau →</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
