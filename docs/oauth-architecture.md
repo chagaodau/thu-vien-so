@@ -1,48 +1,174 @@
-# Kiến trúc kiểm chứng OAuth
+# Kiến trúc OAuth Google-first
 
-## Phạm vi vòng này
+## 1. Phạm vi
 
-`oauth/` là trang kiểm chứng độc lập cho GitHub Pages. Trang chỉ thử đăng nhập, tự tạo/nhận lại thư mục thư viện, liệt kê, upload một file văn bản nhỏ, tải lại kiểm chứng nội dung và xóa file kiểm tra. Không có dữ liệu sách thật, client secret, token hay API key trong repository.
+`oauth/` là trang kiểm chứng độc lập cho Google Drive, không phải app thư viện hoàn chỉnh.
 
-## Google Drive
+Gói 0 chỉ chốt Google Drive cho triển khai hiện hành. OneDrive được hoãn vô thời hạn trong giai đoạn Google-first. Nếu repository còn code hoặc đường dẫn tương thích cũ liên quan đến OneDrive, phần đó chỉ là khả năng tương thích lịch sử, không phải cam kết sản phẩm, không phải backend được hướng dẫn triển khai và không thuộc tiêu chí nghiệm thu Google-first.
 
-- Dùng **Google Identity Services token flow** (`google.accounts.oauth2.initTokenClient`), không dùng authorization-code exchange ở frontend. Google Web application authorization-code exchange thường cần client secret; web tĩnh không có nơi an toàn để giữ secret.
-- Scope: `https://www.googleapis.com/auth/drive.file`.
-- Access token chỉ ở bộ nhớ JavaScript, không lưu `localStorage`; đăng xuất cố gắng gọi revoke rồi xóa token.
-- Ứng dụng tìm hoặc tạo thư mục `Thư Viện Số` có `appProperties[thu-vien-so-root]=true`, lưu ID root trong `localStorage`, rồi giới hạn truy vấn con bằng `parents`.
-- Mỗi tải/xóa file kiểm tra đều đọc metadata và yêu cầu `parents` chứa root trước khi thao tác.
-- Không cho chọn thư mục có sẵn. Với `drive.file`, ứng dụng chỉ bảo đảm thấy file/thư mục do ứng dụng tạo hoặc file người dùng cấp quyền qua Google Picker; file tự chép vào thư mục có thể không quét được. Muốn quét thư mục đúng nghĩa phải đánh giá Picker/API key hoặc scope rộng hơn và xác minh ứng dụng.
+Trang kiểm chứng hiện thực hiện:
 
-## OneDrive
+- Đăng nhập Google.
+- Tạo hoặc nhận lại thư mục `Thư Viện Số`.
+- Liệt kê nội dung trong phạm vi quyền cho phép.
+- Upload một file kiểm tra nhỏ.
+- Tải lại để kiểm tra nội dung.
+- Xóa file kiểm tra.
+- Đọc metadata EPUB thật bằng phần lõi hiện có.
 
-- Dùng Authorization Code + **PKCE S256** cho SPA, không gửi `client_secret`.
-- Redirect URI cố định của bản GitHub Pages: `https://chagaodau.github.io/thu-vien-so/` (khi tự triển khai phải đăng ký root URL tương ứng).
-- Scope: `Files.ReadWrite offline_access openid profile`.
-- `state` và `code_verifier` chỉ ở `sessionStorage` trong lúc callback; access token chỉ ở bộ nhớ. Dù xin `offline_access`, refresh token mặc định không lưu `localStorage`: web tĩnh không có kho bí mật phù hợp, và lưu lâu dài làm tăng tác động nếu XSS/local profile bị lộ. Đổi lại, người dùng có thể phải đăng nhập lại sau khi token hết hạn; cơ chế refresh an toàn hơn cần được thiết kế ở vòng sau.
-- Sau đăng nhập, ứng dụng tìm thư mục cấp gốc tên “Thư Viện Số” có file marker `.thu-vien-so.library-marker.json` hợp lệ. Có nhiều marker hoặc thư mục cùng tên thiếu marker thì dừng, không tự tạo trùng. Chưa có thư mục cùng tên mới tạo thư mục và marker. ID thư viện lưu local theo khóa tài khoản để khởi động lại nhanh nhưng luôn kiểm chứng marker khi đăng nhập.
-- Tải/xóa kiểm tra `parentReference.id` trước khi tiếp tục.
+Không đưa dữ liệu sách thật, client secret, access token, cookie hoặc thông tin xác thực vào repository.
 
-## Callback và cấu hình
+## 2. Google Identity Services
 
-Root `index.html` kiểm tra URL có đồng thời `code` và `state` hay không. Khi có, nó chuyển tới `oauth/` bằng URL tương đối và giữ nguyên query; khi không có callback thì giữ redirect cũ tới `prototype/`. `oauth/config.js` có thể chứa Client ID công khai để trống; trang cũng cho nhập và lưu Client ID trên trình duyệt. Không đưa client secret/API key/token vào file.
+Google dùng Google Identity Services token flow:
 
-## Giới hạn và việc còn thiếu
+```text
+google.accounts.oauth2.initTokenClient
+```
 
-1. Chưa thể coi đây là bản phát hành dùng thư viện thật: cần kiểm thử trên tài khoản cá nhân với upload/tải file lớn, mất mạng, 401, root bị đổi tên/xóa/khôi phục và trình duyệt khác.
-2. Google cần cấu hình OAuth consent screen, authorized JavaScript origins, client ID đúng loại Web application; nếu dùng scope rộng hơn `drive.file` cần xem xét xác minh ứng dụng Google.
-3. Google Picker/API key hoặc scope rộng hơn là việc còn thiếu nếu muốn quét file người dùng tự chép vào thư mục; mô hình hiện tại không chọn thư mục có sẵn.
-4. Microsoft cần đăng ký SPA redirect URI chính xác; tenant có thể yêu cầu admin consent cho quyền Graph. Cần quyết định chính sách refresh token trước khi dùng lâu dài.
-5. Quyền OAuth thực tế có thể rộng hơn root; ràng buộc root là quy tắc ứng dụng, không phải sandbox do nhà cung cấp áp đặt. Root bị mất không được tự tạo root mới trong luồng thư viện thật.
+Ứng dụng không thực hiện authorization-code exchange ở frontend. Web tĩnh không có nơi an toàn để giữ client secret; token flow phù hợp với mô hình kiểm chứng hiện hành.
 
+Scope hiện hành:
 
-## Một tài khoản = một thư viện/người dùng
+```text
+https://www.googleapis.com/auth/drive.file
+```
 
-- Khóa thư viện local suy từ định danh ổn định của tài khoản (Google `sub`; Microsoft `oid` + `tid` khi có), không dùng email làm khóa. Google và Microsoft luôn là hai thư viện khác nhau.
-- Đổi thư viện là đăng xuất rồi đăng nhập tài khoản khác. Đăng xuất chỉ xóa token trong bộ nhớ và hỏi xóa bản tải local của thư viện đó; sách cloud, tiến độ và cài đặt không tự bị xóa.
-- Dữ liệu local phải phân vùng theo khóa thư viện để hai tài khoản trên cùng thiết bị không lẫn bản tải/tiến độ/cài đặt.
+`drive.file` giới hạn khả năng nhìn thấy và thao tác. Ứng dụng chỉ cam kết nhận diện:
 
-## Metadata tự điền
+- File do ứng dụng tạo.
+- File được upload qua ứng dụng.
+- Đối tượng mà Google cấp quyền phù hợp cho ứng dụng trong workflow hiện hành.
 
-- `oauth/metadata-core.js` đọc EPUB OPF/bìa, CBZ ComicInfo/ảnh đầu, PDF Info metadata và suy từ tên file ngay trên trình duyệt.
-- Tra Open Library chỉ khi người dùng bấm tìm và đồng ý; Google Books chỉ khi có API key cấu hình. Ứng viên ghi nguồn/độ chắc, không ghi đè trường sửa tay, không tìm thấy thì để trống.
-- Bìa ứng viên được chọn sẽ tải bản sao và upload vào thư mục thư viện; CORS/hotlink/rate limit có thể chặn tải. Sách Việt/truyện tranh có thể thiếu hoặc sai dữ liệu. PDF chưa trích bìa trang đầu trong vòng kiểm chứng.
+File người dùng tự chép trực tiếp vào thư mục Drive có thể không được nhìn thấy. Gói 0 không hứa quét hoặc nhập các file đó.
+
+Access token:
+
+- Chỉ giữ trong bộ nhớ JavaScript.
+- Không commit vào source.
+- Không ghi vào tài liệu.
+- Không đưa vào URL.
+- Khi đăng xuất, ứng dụng cố gắng revoke và xóa token trong bộ nhớ.
+
+## 3. Nhận diện thư mục thư viện
+
+Ứng dụng tìm hoặc tạo thư mục `Thư Viện Số` có marker:
+
+```text
+appProperties[thu-vien-so-root]=true
+```
+
+Tên thư mục không phải bằng chứng duy nhất. Khi thao tác với root hoặc file con:
+
+- Xác minh ID root.
+- Kiểm tra quan hệ `parents` khi phù hợp.
+- Giới hạn truy vấn trong root và các đối tượng do ứng dụng quản lý.
+- Không tự chọn ngẫu nhiên nếu có nhiều root hợp lệ.
+- Không tự tạo root mới khi root cũ mất quyền, bị xóa hoặc chưa xác định được.
+- Báo trạng thái cần khôi phục/xử lý thay vì tạo dữ liệu trùng.
+
+ID root có thể được lưu local để khởi động lại nhanh, nhưng không thay thế bước xác minh quyền và metadata.
+
+## 4. Callback và đường dẫn
+
+Root `index.html` hiện:
+
+- Kiểm tra URL có đồng thời `code` và `state` hay không.
+- Khi có hai tham số này, chuyển sang `oauth/` bằng đường dẫn tương đối và giữ query.
+- Khi không có callback, chuyển tới `prototype/`.
+
+Đây là hành vi hiện tại của repository. Gói 0 không sửa callback, không đổi runtime và không thay entry app thật.
+
+Mọi kiểm tra production phải dùng subpath:
+
+```text
+https://chagaodau.github.io/thu-vien-so/
+```
+
+Asset và redirect không được giả định ứng dụng chạy tại `/`.
+
+## 5. Cấu hình Client ID
+
+Google Client ID công khai đã được cấu hình trong `oauth/config.js` ở triển khai hiện tại. Tài liệu không nêu giá trị Client ID.
+
+Client ID:
+
+- Là thông tin cấu hình công khai.
+- Không phải client secret.
+- Có thể xuất hiện trong frontend.
+- Người tự triển khai phải thay bằng Client ID của môi trường riêng.
+- Phải đăng ký đúng authorized JavaScript origin và redirect URI.
+- Không được dùng thay cho secret hoặc token.
+
+Không commit:
+
+- Client secret.
+- Access token.
+- Refresh token.
+- Cookie.
+- Mật khẩu.
+- Email riêng tư.
+- Thông tin đăng nhập.
+- API key không cần thiết cho phạm vi hiện hành.
+
+## 6. OneDrive
+
+OneDrive được hoãn vô thời hạn trong giai đoạn Google-first.
+
+Các tham chiếu OneDrive, Microsoft, Graph, Azure hoặc tenant còn tồn tại trong code/document lịch sử chỉ được xem là tương thích cũ hoặc bối cảnh lịch sử. Chúng không phải:
+
+- Backend hiện hành.
+- Phạm vi MVP hiện hành.
+- Việc cần tạo client.
+- Tiêu chí nghiệm thu Gói 0.
+- Cam kết sản phẩm.
+
+Không có hướng dẫn triển khai OneDrive trong kiến trúc hiện hành.
+
+## 7. Giới hạn bảo mật và vận hành
+
+- OAuth frontend không phải môi trường giữ secret.
+- Scope `drive.file` không phải sandbox tuyệt đối cho mọi dữ liệu trong Drive.
+- Ràng buộc root là quy tắc ứng dụng; quyền thực tế do Google cấp có thể rộng hơn.
+- XSS hoặc môi trường trình duyệt bị xâm nhập có thể ảnh hưởng token trong phiên.
+- Gói 0 không triển khai server trung tâm để giữ token hoặc file.
+- Gói 0 không triển khai service worker, build tool hoặc dependency mới.
+
+Các lỗi 401, 403, token hết hạn, mất mạng, root mất quyền và file ngoài phạm vi phải được báo rõ; không được coi thao tác là thành công khi provider chưa xác nhận.
+
+## 8. Metadata và dữ liệu
+
+Metadata item có thể đến từ:
+
+- Metadata trong file.
+- Tên file.
+- Dữ liệu người dùng nhập hoặc sửa.
+
+Metadata người dùng sửa không được nguồn tự động ghi đè.
+
+Trong Google-first Gói 0:
+
+- Tra Open Library chưa bật.
+- Tra Google Books chưa bật.
+- Không gửi dữ liệu item tới nguồn online mà không có consent rõ.
+- Catalog chỉ là index dẫn xuất.
+- Metadata item là nguồn chính.
+- Thiếu catalog không đồng nghĩa mất dữ liệu nguồn.
+
+## 9. Việc còn thiếu
+
+Trước app thật cần kiểm chứng thêm:
+
+1. Upload và tải file lớn.
+2. Mất mạng giữa các bước.
+3. Token hết hạn và xin lại quyền.
+4. Root bị đổi tên, xóa hoặc mất quyền.
+5. Nhiều root có marker.
+6. Đổi tài khoản trên cùng thiết bị.
+7. Cache local và phân vùng dữ liệu theo tài khoản.
+8. Hoạt động ổn định dưới GitHub Pages subpath.
+9. Reader EPUB/CBZ của Gói 1.
+10. Chiến lược catalog có thể dựng lại.
+11. Chính sách nhập file tự chép nếu sau này cần hỗ trợ.
+
+Google Picker, scope rộng hơn hoặc tra metadata online chỉ được đánh giá sau MVP, không phải việc tự động thêm trong Gói 0.

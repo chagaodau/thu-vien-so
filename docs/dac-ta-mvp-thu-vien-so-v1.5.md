@@ -1,5 +1,26 @@
 # Đặc tả MVP Thư Viện Số v1.5
 
+> **TRẠNG THÁI TRIỂN KHAI**
+>
+> Tài liệu này là tầm nhìn và đặc tả v1.5 dài hạn. Nội dung bên dưới không được hiểu là toàn bộ đã triển khai hoặc đã nghiệm thu trong Gói 0.
+>
+> Phạm vi triển khai hiện hành được chốt tại [`docs/goi-0-mvp-google-first.md`](goi-0-mvp-google-first.md): Google-first, Google Drive là kho hiện hành, OneDrive được hoãn vô thời hạn, Gói 0 không thêm toolchain/dependency, không đổi prototype/OAuth runtime code/test/license và không đổi giao diện/runtime.
+>
+> Google Client ID công khai đã được cấu hình trong `oauth/config.js` của bản triển khai hiện tại. Client ID không phải secret; người tự triển khai thay bằng Client ID của họ. Không commit client secret, token, cookie, email riêng tư hoặc thông tin xác thực.
+>
+> Root `index.html` hiện chuyển callback có `code` và `state` sang `oauth/`, còn truy cập bình thường chuyển tới `prototype/`. Đây là hành vi hiện tại; Gói 0 không thay entry app thật hoặc giao diện. Gói 1 sẽ quyết định entry app thật theo kế hoạch của gói đó.
+>
+> Trong phạm vi Google-first:
+>
+> - Chỉ cam kết nhận diện file do ứng dụng tạo hoặc upload qua ứng dụng.
+> - File người dùng tự chép vào Drive không thuộc cam kết MVP với quyền `drive.file`.
+> - Metadata item là nguồn chính; catalog chỉ là index có thể dựng lại.
+> - EPUB/CBZ được ưu tiên ở Gói 1.
+> - PDF chỉ được hoàn thiện ở Gói 3.
+> - Tra metadata online, Google Picker, đồng bộ conflict hoàn chỉnh, OneDrive/Microsoft/Azure/tenant và các định dạng ngoài phạm vi chốt là sau MVP hoặc hoãn.
+>
+> **Quy tắc ưu tiên:** brief Gói 0 Google-first và các quyết định chốt mới nhất có hiệu lực cao hơn nội dung lịch sử bên dưới. Các mục lịch sử mô tả OneDrive, nhiều backend hoặc phạm vi v1.5 rộng hơn không tự động trở thành phạm vi triển khai hiện hành.
+
 Ngày chốt bản đầu: 29/12/2026
 Cập nhật sau rà soát Claude Opus: 31/12/2026
 Cập nhật theo góp ý và các quyết định của anh Khoa: 01/01/2027
