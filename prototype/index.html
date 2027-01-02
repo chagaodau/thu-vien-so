@@ -626,27 +626,27 @@
     </div>
   </section>
 
-  <!-- 3. CHỌN THƯ MỤC -->
+  <!-- 3. THƯ MỤC THƯ VIỆN -->
   <section class="screen" data-screen="3">
     <div class="col-form">
       <p class="breadcrumb" id="folderCrumb">Kho mẫu</p>
       <div class="page-header">
-        <h1>Chọn thư mục làm kho</h1>
-        <p id="folderIntro">Mọi sách trong thư viện này sẽ nằm trong một thư mục duy nhất.</p>
+        <h1>Thư mục thư viện</h1>
+        <p id="folderIntro">Mỗi tài khoản có một thư viện. Ứng dụng tự tạo hoặc nhận lại thư mục “Thư Viện Số”; không chọn thư mục có sẵn.</p>
       </div>
       <div id="folderList"></div>
       <div class="card mt">
-        <h2>Tạo thư mục mới</h2>
+        <h2>Thư mục do ứng dụng tạo</h2>
         <div class="row" style="margin-top:14px">
-          <input id="newFolderName" type="text" value="Thu Vien So" aria-label="Tên thư mục mới"
+          <input id="newFolderName" type="text" value="Thư Viện Số" readonly aria-label="Tên thư mục mới"
             style="flex:1 1 200px;height:44px;padding:0 12px;border:1px solid #cdbb9f;border-radius:6px;background:var(--color-paper-clean)">
-          <button class="btn" id="createFolderBtn" type="button">Tạo thư mục mẫu</button>
+          <button class="btn" id="createFolderBtn" type="button">Tạo/nhận lại thư mục mẫu</button>
         </div>
       </div>
       <div class="status-line mt" id="rootCheck" hidden></div>
       <div class="row mt2">
-        <button class="btn primary" id="toLibraryBtn" type="button" disabled>Dùng thư mục này</button>
-        <span class="small muted">Sau khi chọn, ứng dụng chỉ làm việc trong thư mục này.</span>
+        <button class="btn primary" id="toLibraryBtn" type="button" disabled>Vào thư viện</button>
+        <span class="small muted">Ứng dụng chỉ làm việc trong thư mục thư viện của tài khoản này.</span>
       </div>
     </div>
   </section>
@@ -768,7 +768,7 @@
 
       <form class="card mt" id="reviewForm" hidden>
         <h2 id="formTitle">Thông tin cuốn sách</h2>
-        <p class="small muted" style="margin:8px 0 20px">Ứng dụng tự đọc tên, tác giả, bìa sẵn có trong tệp; kiểm tra, sửa lại trước khi lưu. Sửa thông tin không upload lại tệp sách.</p>
+        <p class="small muted" style="margin:8px 0 20px">Ứng dụng tự đọc tên, tác giả, bìa trong tệp; có thể bấm Tìm thông tin để tra ứng viên online, kiểm tra và sửa lại trước khi lưu. Phần đã sửa tay không bị ghi đè. Sửa thông tin không upload lại tệp sách.</p>
         <label class="f">Đây là
           <span class="seg type-pick" id="typePick" style="margin-top:8px">
             <button type="button" data-type-pick="book" aria-pressed="true">Sách<small>Đọc theo chương, chỉnh cỡ chữ</small></button>
@@ -1139,7 +1139,7 @@
   var SCREENS = [
     {n:1, name:"Chọn kho", note:"hai lựa chọn OneDrive/Google Drive đã rõ chưa? Nền giấy ngà, khung gỗ sẫm đã đúng cảm giác hiệu sách cũ được chăm sóc kỹ chưa?"},
     {n:2, name:"Quyền truy cập", note:"phạm vi quyền ghi ngắn gọn thế này đã rõ chưa, có chỗ nào gây rối không?"},
-    {n:3, name:"Chọn thư mục", note:"chọn thư mục có sẵn / tạo mới có thuận tay không? Tên thư mục mặc định nên là gì?"},
+    {n:3, name:"Thư mục thư viện", note:"một tài khoản là một thư viện; ứng dụng tự tạo/nhận lại thư mục Thư Viện Số, không chọn thư mục có sẵn."},
     {n:4, name:"Thư viện", note:"nền giấy cũ đã rõ mép/góc nâu cháy, vệt ố và thớ giấy chưa? Bìa có là điểm nhấn chính không? Thử tìm, lọc theo Nhãn, sắp xếp và nút Chia sẻ."},
     {n:5, name:"Chi tiết sách", note:"thông tin chi tiết đã đủ chưa? Thử Chia sẻ file, chuyển thiết bị đọc tiếp và trạng thái Đã đọc xong."},
     {n:6, name:"Thêm / Sửa sách", note:"upload xong mới điền thông tin, chọn Sách/Truyện Tranh, tải ảnh bìa lên từ thiết bị, chọn nhiều Nhãn bằng danh sách xổ xuống. Sách có Giới thiệu sách không bắt buộc, Truyện Tranh thì không. Thử lưu một cuốn vào Thư viện."},
@@ -1314,7 +1314,7 @@
   ];
   function renderFolders(){
     $("#folderCrumb").innerHTML = "Kho: <b>" + esc(state.provider || "chưa chọn") + "</b> (mẫu)";
-    $("#folderIntro").textContent = "Mọi sách trong thư viện này sẽ nằm trong một thư mục duy nhất. Ứng dụng không quét phần còn lại của kho.";
+    $("#folderIntro").textContent = "Mỗi tài khoản có một thư viện. Ứng dụng tự tạo hoặc nhận lại thư mục “Thư Viện Số”; không chọn thư mục có sẵn. Ứng dụng không quét phần còn lại của kho.";
     $("#folderList").innerHTML = FOLDERS.map(function(f){
       return '<button type="button" class="folder" data-folder="'+esc(f.name)+'" aria-pressed="'+(state.folder===f.name)+'">' +
         '<span class="fic"></span><span><b>'+esc(f.name)+'</b><span class="meta">'+esc(f.meta)+'</span></span>' +
@@ -2401,7 +2401,7 @@
     permission: {
       badge:"Cần kết nối lại", badgeCls:"warn", title:"Quyền truy cập kho đã hết hạn",
       body:"Kho vẫn còn đó, nhưng phiên đăng nhập không còn quyền vào thư mục gốc. Kết nối lại để tiếp tục dùng thư viện này.",
-      steps:["Đăng nhập lại đúng tài khoản đã chọn kho.","Đối chiếu phạm vi quyền ở màn Quyền truy cập trước khi đồng ý.","Không chọn thư mục mới vội — chọn lại đúng thư mục cũ để nối tiếp thư viện."],
+      steps:["Đăng nhập lại đúng tài khoản của thư viện này.","Đối chiếu phạm vi quyền ở màn Quyền truy cập trước khi đồng ý.","Không tạo thư viện mới vội — ứng dụng sẽ nhận lại đúng thư mục có dấu nhận diện."],
       primary:"Kết nối lại"
     },
     deleted: {
