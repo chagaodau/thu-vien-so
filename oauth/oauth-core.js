@@ -313,7 +313,7 @@ export async function uploadDriveJson(
     rootId,
     name,
     JSON.stringify(value, null, 2),
-    { ...appProperties, contentKind: "json" }
+    { contentKind: "json", ...appProperties }
   );
 }
 
@@ -651,9 +651,16 @@ export async function upsertDriveJson(
   appProperties = {}
 ) {
   const children = await listAllDriveChildren(fetchImpl, token, rootId);
+  const expectedKind = appProperties.contentKind;
   const matches = children.filter(file =>
-    file.name === name &&
-    file.appProperties?.contentKind === appProperties.contentKind
+    file.name === name && (
+      file.appProperties?.contentKind === expectedKind ||
+      (file.appProperties?.contentKind === "json" && (
+        file.name === CATALOG_NAME ||
+        /^progress-[^/]+\.json$/.test(file.name) ||
+        /^item-[^/]+\.json$/.test(file.name)
+      ))
+    )
   );
 
   if (matches.length > 1) {

@@ -38,6 +38,7 @@ import {
   partitionedKey,
   mapLibraryError,
   isReadyItem,
+  isManagedDriveFile,
   validateBookFile
 } from "./library-core.js";
 
@@ -294,7 +295,7 @@ async function loadLibrary() {
   try {
     state.children = await listAllDriveChildren(fetch, state.token, state.root.id);
     const metadataFiles = state.children.filter(file =>
-      file.appProperties?.contentKind === "item"
+      isManagedDriveFile(file, "item")
     );
 
     const loaded = [];
@@ -317,8 +318,7 @@ async function loadLibrary() {
     state.items = dedupedItems;
 
     const catalogFiles = state.children.filter(file =>
-      file.name === "catalog.json" &&
-      file.appProperties?.contentKind === "catalog"
+      isManagedDriveFile(file, "catalog")
     );
 
     if (catalogFiles.length > 1) {
@@ -341,7 +341,7 @@ async function loadLibrary() {
     }
 
     const progressFiles = state.children.filter(file =>
-      file.appProperties?.contentKind === "progress"
+      isManagedDriveFile(file, "progress")
     );
 
     state.progress.clear();

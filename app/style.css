@@ -17,6 +17,7 @@
 * { box-sizing: border-box; }
 
 [hidden] { display: none !important; }
+.status-box:empty { display: none; }
 
 html, body {
   margin: 0;
@@ -30,8 +31,10 @@ body {
     radial-gradient(circle at 20% 10%, rgba(255,255,255,.65), transparent 32rem),
     repeating-linear-gradient(97deg, rgba(105,74,43,.045) 0 1px, transparent 1px 6px),
     linear-gradient(135deg, #ead4a5, #d1a86c);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.55;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
 }
 
 button, input, textarea, select { font: inherit; }
@@ -290,6 +293,9 @@ p { margin: 10px 0; }
 .form-actions { margin-top: 20px; }
 
 .reader-toolbar {
+  position: sticky;
+  top: 70px;
+  z-index: 9;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -300,8 +306,21 @@ p { margin: 10px 0; }
   background: var(--wood-800);
 }
 
-.reader-toolbar strong { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reader-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.reader-toolbar strong {
+  min-width: 0;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-left: auto;
+}
 .reader-controls label { font: .8rem system-ui, sans-serif; }
 .reader-controls select { min-height: 38px; }
 .reader-controls input { vertical-align: middle; }
@@ -399,6 +418,19 @@ p { margin: 10px 0; }
 
 code { font-family: ui-monospace, monospace; font-size: .9em; }
 
+#readerView:fullscreen {
+  overflow: auto;
+  background: var(--paper);
+}
+
+#readerView:fullscreen .reader-toolbar { top: 0; border-radius: 0; }
+
+.epub-reader {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+
 @media (max-width: 700px) {
   .app-main { padding-top: 25px; }
   .header-inner { min-height: 60px; }
@@ -409,6 +441,7 @@ code { font-family: ui-monospace, monospace; font-size: .9em; }
   .library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 25px 13px; }
   .book-cover h3 { font-size: 1rem; }
   .reader-controls { margin-left: 0; }
+  .reader-toolbar { top: 60px; }
   .reader-toolbar strong { max-width: 100%; flex-basis: 100%; }
   .epub-reader { min-height: 0; }
 }

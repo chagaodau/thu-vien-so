@@ -20,7 +20,9 @@ function nonEmptyString(value, max = 10000) {
 }
 
 function cleanText(value, max = 10000) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+  return typeof value === "string"
+    ? value.normalize("NFC").trim().slice(0, max)
+    : "";
 }
 
 function now() {
@@ -162,6 +164,16 @@ export function validateItemMetadata(item) {
 export function isReadyItem(item) {
   return validateItemMetadata(item).ok && item.state === "ready" &&
     Boolean(item.source.driveFileId);
+}
+
+export function isManagedDriveFile(file, contentKind) {
+  if (!file || typeof file !== "object") return false;
+  if (file.appProperties?.contentKind === contentKind) return true;
+  if (file.appProperties?.contentKind !== "json") return false;
+  const name = String(file.name || "");
+  if (contentKind === "item") return /^item-[^/]+\.json$/.test(name);
+  if (contentKind === "progress") return /^progress-[^/]+\.json$/.test(name);
+  return contentKind === "catalog" && name === "catalog.json";
 }
 
 export function buildCatalog(items, generatedAt = now()) {

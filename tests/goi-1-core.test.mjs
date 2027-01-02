@@ -5,6 +5,7 @@ import {
   findOrCreateDriveRoot,
   listAllDriveChildren,
   uploadDriveBinary,
+  upsertDriveJson,
   downloadDriveBinary,
   updateDriveMetadata,
   assertDriveChild,
@@ -35,7 +36,8 @@ import {
   resolveCbzProgress,
   partitionedKey,
   clearSessionState,
-  mapLibraryError
+  mapLibraryError,
+  isManagedDriveFile
 } from "../app/library-core.js";
 
 function storedZip(files) {
@@ -243,6 +245,29 @@ test("partition key không chứa email và logout xóa session nhạy cảm", (
   assert.equal(cleared.root, null);
 });
 
+test("reload nhận metadata Gói 1 bị contentKind json và không nhận nhầm file", () => {
+  assert.equal(isManagedDriveFile({
+    name: "item-book-1.json",
+    appProperties: { contentKind: "json" }
+  }, "item"), true);
+  assert.equal(isManagedDriveFile({
+    name: "progress-book-1.json",
+    appProperties: { contentKind: "json" }
+  }, "progress"), true);
+  assert.equal(isManagedDriveFile({
+    name: "catalog.json",
+    appProperties: { contentKind: "json" }
+  }, "catalog"), true);
+  assert.equal(isManagedDriveFile({
+    name: "notes.json",
+    appProperties: { contentKind: "json" }
+  }, "item"), false);
+  assert.equal(isManagedDriveFile({
+    name: "item-book-1.json",
+    appProperties: { contentKind: "item" }
+  }, "item"), true);
+});
+
 test("Drive root từ chối folder cùng tên thiếu marker", async () => {
   const fetchMock = async () => new Response(JSON.stringify({
     files: [{
@@ -300,6 +325,47 @@ test("Drive list phân trang toàn bộ children", async () => {
   const files = await listAllDriveChildren(fetchMock, "token", "root");
   assert.deepEqual(files.map(x => x.id), ["one", "two"]);
   assert.equal(calls, 2);
+});
+
+test("upsert reload Gói 1 cập nhật file json cũ, không tạo file trùng", async () => {
+  const requests = [];
+  const fetchMock = async (url, options = {}) => {
+    requests.push({ url: String(url), options });
+    if (String(url).includes("/files?") && !String(url).includes("upload")) {
+      return new Response(JSON.stringify({
+        files: [{
+          id: "item-existing",
+          name: "item-book-1.json",
+          parents: ["root"],
+          trashed: false,
+          appProperties: { contentKind: "json" }
+        }]
+      }), { status: 200 });
+    }
+    if (String(url).includes("/files/item-existing?") &&
+        !String(url).includes("upload")) {
+      return new Response(JSON.stringify({
+        id: "item-existing", parents: ["root"], trashed: false
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ id: "item-existing" }), { status: 200 });
+  };
+
+  await upsertDriveJson(
+    fetchMock,
+    "token",
+    "root",
+    "item-book-1.json",
+    { state: "ready" },
+    { contentKind: "item" }
+  );
+
+  assert.equal(requests.some(request =>
+    request.options.method === "POST" && request.url.includes("upload")
+  ), false);
+  assert.equal(requests.some(request =>
+    request.options.method === "PATCH" && request.url.includes("item-existing")
+  ), true);
 });
 
 test("Drive binary upload có appProperties và download kiểm tra boundary", async () => {

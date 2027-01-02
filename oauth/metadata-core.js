@@ -151,7 +151,7 @@ export async function unzipEntry(entry) {
 }
 
 const textOf = async entry =>
-  entry ? new TextDecoder().decode(await unzipEntry(entry)) : "";
+  entry ? new TextDecoder().decode(await unzipEntry(entry)).normalize("NFC") : "";
 
 function mimeFor(name) {
   if (/\.png$/i.test(name)) return "image/png";
@@ -272,15 +272,16 @@ export async function extractEpubResource(packageData, href, fromPath = "") {
 
 export function sanitizeHtml(html = "") {
   const template = globalThis.document?.createElement?.("template");
+  const normalizedHtml = String(html).normalize("NFC");
   if (!template) {
-    return String(html)
+    return normalizedHtml
       .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
       .replace(/<style\b[\s\S]*?<\/style\s*>/gi, "")
       .replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, "")
       .replace(/\s(href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, "");
   }
 
-  template.innerHTML = String(html);
+  template.innerHTML = normalizedHtml;
   for (const node of template.content.querySelectorAll(
     "script, iframe, object, embed, form, input, button, style"
   )) node.remove();
