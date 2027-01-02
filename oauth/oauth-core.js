@@ -317,8 +317,72 @@ export async function uploadDriveJson(
   );
 }
 
-export async function downloadDriveBinary(fetchImpl, token, rootId, fileId) {
+export async function updateDriveBinaryContent(
+  fetchImpl,
+  token,
+  rootId,
+  fileId,
+  bytes,
+  mimeType = "application/octet-stream"
+) {
   await assertDriveChild(fetchImpl, token, rootId, fileId);
+  return requestJson(
+    fetchImpl,
+    `${GOOGLE_UPLOAD}/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,mimeType,parents,size,modifiedTime,appProperties`,
+    {
+      method: "PATCH",
+      headers: { ...bearer(token), "Content-Type": mimeType },
+      body: bytes
+    }
+  );
+}
+
+export async function upsertDriveBinary(
+  fetchImpl,
+  token,
+  rootId,
+  name,
+  bytes,
+  mimeType = "application/octet-stream",
+  appProperties = {}
+) {
+  const children = await listAllDriveChildren(fetchImpl, token, rootId);
+  const expectedKind = appProperties.contentKind;
+  const itemId = appProperties.itemId;
+  const matches = children.filter(file =>
+    file.appProperties?.contentKind === expectedKind &&
+    (itemId
+      ? file.appProperties?.itemId === itemId
+      : file.name === name)
+  );
+  if (matches.length > 1) {
+    throw new OAuthHttpError(
+      `Có nhiều file quản lý cùng tên ${name}`,
+      409,
+      "MULTIPLE_MANAGED_FILES"
+    );
+  }
+  if (matches.length === 1) {
+    return updateDriveBinaryContent(
+      fetchImpl, token, rootId, matches[0].id, bytes, mimeType
+    );
+  }
+  return uploadDriveBinary(
+    fetchImpl, token, rootId, name, bytes, mimeType,
+    { contentKind: expectedKind, ...appProperties }
+  );
+}
+
+function isKnownDriveChild(file, rootId, fileId) {
+  return file?.id === fileId && !file.trashed && file.parents?.includes(rootId);
+}
+
+export async function downloadDriveBinary(
+  fetchImpl, token, rootId, fileId, knownFile = null
+) {
+  if (!isKnownDriveChild(knownFile, rootId, fileId)) {
+    await assertDriveChild(fetchImpl, token, rootId, fileId);
+  }
   const response = await fetchImpl(
     `${GOOGLE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
     { headers: bearer(token) }
@@ -333,13 +397,21 @@ export async function downloadDriveBinary(fetchImpl, token, rootId, fileId) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-export async function downloadDriveText(fetchImpl, token, rootId, fileId) {
-  const bytes = await downloadDriveBinary(fetchImpl, token, rootId, fileId);
+export async function downloadDriveText(
+  fetchImpl, token, rootId, fileId, knownFile = null
+) {
+  const bytes = await downloadDriveBinary(
+    fetchImpl, token, rootId, fileId, knownFile
+  );
   return new TextDecoder().decode(bytes);
 }
 
-export async function downloadDriveJson(fetchImpl, token, rootId, fileId) {
-  const text = await downloadDriveText(fetchImpl, token, rootId, fileId);
+export async function downloadDriveJson(
+  fetchImpl, token, rootId, fileId, knownFile = null
+) {
+  const text = await downloadDriveText(
+    fetchImpl, token, rootId, fileId, knownFile
+  );
   try {
     return JSON.parse(text);
   } catch (_) {

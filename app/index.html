@@ -90,12 +90,20 @@
           </button>
         </div>
 
-        <label class="file-picker">
+        <label id="bookFileField" class="file-picker">
           <span>Chọn file</span>
           <input id="fileInput" type="file" accept=".epub,.cbz,application/epub+zip,application/vnd.comicbook+zip">
         </label>
 
         <p id="fileValidation" class="status-text" aria-live="polite"></p>
+
+        <div id="coverField" class="cover-picker">
+          <label for="coverInput">Ảnh bìa</label>
+          <input id="coverInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif">
+          <span id="coverHint" class="muted">Có thể chọn ảnh từ thiết bị; không cần dán link.</span>
+          <img id="coverPreview" class="cover-preview" alt="Xem trước ảnh bìa" hidden>
+          <button id="removeCoverButton" class="button button-secondary" type="button" hidden>Xóa bìa</button>
+        </div>
 
         <form id="metadataForm" hidden>
           <div class="form-grid">
@@ -144,6 +152,15 @@
             Mục
             <select id="chapterSelect"></select>
           </label>
+          <label id="epubLocationControl" hidden>
+            Trang ước lượng (1–100)
+            <input id="epubLocationInput" type="number" min="1" max="100" step="1" inputmode="numeric">
+          </label>
+          <span id="epubLocationText" class="reader-location" aria-live="polite"></span>
+          <label id="cbzPageControl" hidden>
+            Trang
+            <input id="cbzPageInput" type="number" min="1" step="1" inputmode="numeric">
+          </label>
           <label id="fontControl" hidden>
             Cỡ chữ
             <input id="fontSizeInput" type="range" min="80" max="140" value="100">
@@ -155,6 +172,7 @@
               <option value="rtl">Phải → trái</option>
             </select>
           </label>
+          <button id="chapterEditButton" class="button button-dark" type="button" hidden>Chỉnh mục</button>
           <button id="zoomButton" class="button button-dark" type="button" hidden>100%</button>
           <button id="fullscreenButton" class="button button-dark" type="button">Toàn màn hình</button>
         </div>
@@ -173,6 +191,18 @@
     Sau →
   </button>
 </div>
+
+      <section id="chapterEditor" class="chapter-editor paper-card" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>Điều chỉnh mục</h2>
+            <p class="muted">Chỉ đổi lớp điều hướng, không sửa file EPUB gốc.</p>
+          </div>
+          <button id="saveChapterButton" class="button button-primary" type="button">Lưu mục</button>
+        </div>
+        <div id="chapterEditorRows"></div>
+        <p id="chapterEditorStatus" class="status-text" aria-live="polite"></p>
+      </section>
 
       <div id="cbzReader" class="cbz-reader" hidden>
         <div class="cbz-stage">

@@ -10,6 +10,7 @@ import {
   downloadDriveJson,
   updateDriveTextContent,
   upsertDriveJson,
+  upsertDriveBinary,
   deleteDriveFile,
   ensureLibraryMarker,
   LIBRARY_MARKER_NAME
@@ -20,6 +21,7 @@ import {
   validateEpubStructure,
   validateCbzStructure,
   readEpubPackage,
+  readEpubNavigation,
   extractEpubChapter,
   extractEpubResource,
   listCbzPages,
@@ -39,7 +41,12 @@ import {
   mapLibraryError,
   isReadyItem,
   isManagedDriveFile,
-  validateBookFile
+  validateBookFile,
+  validateCoverFile,
+  mergeItemMetadata,
+  visibleNavigationEntries,
+  resolveNavigationIndex,
+  shiftNavigationIndex
 } from "./library-core.js";
 
 const GOOGLE_SCOPE = "openid profile email https://www.googleapis.com/auth/drive.file";
@@ -55,10 +62,21 @@ const state = {
   tokenClient: null,
   currentReader: null,
   blobUrls: new Set(),
+  binaryCache: new Map(),
+  coverCache: new Map(),
+  coverBlobUrls: new Set(),
   epub: null,
   cbz: null,
   selectedFile: null,
+  selectedBinary: null,
   selectedCandidate: null,
+  coverFile: null,
+  coverCandidate: null,
+  coverBytes: null,
+  coverPreviewUrl: "",
+  coverRemoved: false,
+  editingItem: null,
+  epubLocationRatio: null,
   saveTimer: null,
   pendingProgress: null,
   scrollSaveTimer: null,
@@ -147,6 +165,11 @@ function setLoggedOutUi() {
   state.children = [];
   state.catalog = null;
   state.progress.clear();
+  state.binaryCache.clear();
+  state.coverCache.clear();
+  state.coverBlobUrls.forEach(url => URL.revokeObjectURL(url));
+  state.coverBlobUrls.clear();
+  cleanupCoverPreview();
   cleanupReader();
 }
 
@@ -298,15 +321,18 @@ async function loadLibrary() {
       isManagedDriveFile(file, "item")
     );
 
-    const loaded = [];
-    for (const file of metadataFiles) {
+    const loadedResults = await Promise.all(metadataFiles.map(async file => {
       try {
-        const item = await downloadDriveJson(fetch, state.token, state.root.id, file.id);
-        if (isReadyItem(item)) loaded.push(item);
+        const item = await downloadDriveJson(
+          fetch, state.token, state.root.id, file.id, file
+        );
+        return isReadyItem(item) ? item : null;
       } catch (_) {
         // Item JSON hỏng không được xem là ready.
+        return null;
       }
-    }
+    }));
+    const loaded = loadedResults.filter(Boolean);
 
     const dedupedItems = newestByItemId(loaded);
     if (dedupedItems.length !== loaded.length) {
@@ -330,48 +356,34 @@ async function loadLibrary() {
 
     const catalogFile = catalogFiles.length === 1 ? catalogFiles[0] : null;
 
-    if (catalogFile) {
-      try {
-        state.catalog = await downloadDriveJson(
-          fetch, state.token, state.root.id, catalogFile.id
-        );
-      } catch (_) {
-        state.catalog = null;
-      }
-    }
+    state.catalog = catalogFile ? { available: true } : null;
 
     const progressFiles = state.children.filter(file =>
       isManagedDriveFile(file, "progress")
     );
 
-    state.progress.clear();
-    for (const file of progressFiles) {
+    const progressResults = await Promise.all(progressFiles.map(async file => {
       try {
-        const progress = await downloadDriveJson(
-          fetch, state.token, state.root.id, file.id
+        return await downloadDriveJson(
+          fetch, state.token, state.root.id, file.id, file
         );
-
-        if (progress?.itemId && validateProgress(progress).ok) {
-          state.progress.set(
-            progress.itemId,
-            newestProgress(state.progress.get(progress.itemId), progress)
-          );
-        }
       } catch (_) {
         // Progress hỏng được bỏ qua.
+        return null;
+      }
+    }));
+
+    state.progress.clear();
+    for (const progress of progressResults) {
+      if (progress?.itemId && validateProgress(progress).ok) {
+        state.progress.set(
+          progress.itemId,
+          newestProgress(state.progress.get(progress.itemId), progress)
+        );
       }
     }
 
     mergeLocalProgress(state.progress);
-
-    try {
-      await upsertCatalog();
-    } catch (_) {
-      const catalogError = new Error("Catalog chưa cập nhật.");
-      catalogError.code = "CATALOG_WRITE_FAILED";
-      showStatus($("libraryStatus"), mapLibraryError(catalogError), true);
-    }
-
     renderLibrary();
     showStatus(
       $("libraryStatus"),
@@ -405,7 +417,47 @@ async function upsertCatalog() {
   }
 }
 
+function coverExtension(mimeType) {
+  return mimeType === "image/png" ? "png" :
+    mimeType === "image/webp" ? "webp" :
+    mimeType === "image/gif" ? "gif" : "jpg";
+}
+
+function setBinaryCache(key, bytes) {
+  state.binaryCache.set(key, bytes);
+  while (state.binaryCache.size > 2) {
+    state.binaryCache.delete(state.binaryCache.keys().next().value);
+  }
+}
+
+async function coverBytes(cover) {
+  const known = state.children.find(file => file.id === cover.driveFileId) || null;
+  const cached = state.coverCache.get(cover.driveFileId);
+  if (cached) return cached;
+  const bytes = await downloadDriveBinary(
+    fetch, state.token, state.root.id, cover.driveFileId, known
+  );
+  state.coverCache.set(cover.driveFileId, bytes);
+  return bytes;
+}
+
+async function renderCoverImage(item, cover) {
+  try {
+    const bytes = await coverBytes(cover);
+    const image = document.createElement("img");
+    image.className = "book-cover-image";
+    image.alt = `Bìa: ${item.metadata.title || item.source.fileName}`;
+    image.src = URL.createObjectURL(new Blob([bytes], { type: cover.mimeType }));
+    state.coverBlobUrls.add(image.src);
+    return image;
+  } catch (_) {
+    return null;
+  }
+}
+
 function renderLibrary() {
+  state.coverBlobUrls.forEach(url => URL.revokeObjectURL(url));
+  state.coverBlobUrls.clear();
   const query = $("searchInput").value;
   const kind = $("kindFilter").value;
   const items = filterCatalog(
@@ -447,6 +499,23 @@ function renderLibrary() {
     authorOnCover.textContent = item.metadata.author || "Chưa có tác giả";
 
     cover.append(format, titleOnCover, authorOnCover);
+    if (item.metadata.cover) {
+      void renderCoverImage(item, item.metadata.cover).then(image => {
+        if (image && state.items.some(current => current.itemId === item.itemId)) {
+          cover.replaceChildren(image);
+          cover.append(format, titleOnCover, authorOnCover);
+        }
+      });
+    }
+
+    const edit = document.createElement("button");
+    edit.className = "book-edit button button-secondary";
+    edit.type = "button";
+    edit.textContent = "Sửa";
+    edit.addEventListener("click", event => {
+      event.stopPropagation();
+      showUpload(item);
+    });
 
     const title = document.createElement("div");
     title.className = "book-title";
@@ -468,24 +537,137 @@ function renderLibrary() {
     progress.append(progressFill);
 
     open.append(cover, title, meta, progress);
-    card.append(open);
+    card.append(open, edit);
     grid.append(card);
   }
 }
 
-function showUpload() {
+function cleanupCoverPreview() {
+  if (state.coverPreviewUrl) {
+    URL.revokeObjectURL(state.coverPreviewUrl);
+    state.coverPreviewUrl = "";
+  }
+  const preview = $("coverPreview");
+  if (preview) {
+    preview.removeAttribute("src");
+    preview.hidden = true;
+  }
+}
+
+function showCoverPreview(bytes, mimeType) {
+  cleanupCoverPreview();
+  if (!bytes || !mimeType) return;
+  state.coverPreviewUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  const preview = $("coverPreview");
+  preview.src = state.coverPreviewUrl;
+  preview.hidden = false;
+}
+
+function resetCoverPicker() {
+  cleanupCoverPreview();
+  state.coverFile = null;
+  state.coverCandidate = null;
+  state.coverBytes = null;
+  state.coverRemoved = false;
+  $("coverInput").value = "";
+  $("removeCoverButton").hidden = true;
+  $("coverHint").textContent = "Có thể chọn ảnh từ thiết bị; không cần dán link.";
+}
+
+function showUpload(item = null) {
   state.selectedFile = null;
+  state.selectedBinary = null;
   state.selectedCandidate = null;
+  state.editingItem = item;
+  resetCoverPicker();
   $("fileInput").value = "";
-  $("metadataForm").hidden = true;
+  $("bookFileField").hidden = Boolean(item);
+  $("uploadTitle").textContent = item ? "Sửa thông tin mục" : "Thêm EPUB hoặc CBZ";
+  $("uploadButton").textContent = item ? "Lưu thay đổi" : "Lưu vào thư viện";
+  $("metadataForm").hidden = !item;
+  if (item) {
+    $("titleInput").value = item.metadata.title || item.source.fileName;
+    $("authorInput").value = item.metadata.author || "";
+    $("volumeInput").value = item.metadata.volume || "";
+    $("introductionInput").value = item.metadata.introduction || "";
+    $("typeInput").value = item.kind;
+    $("typeInput").disabled = true;
+    $("introductionField").hidden = item.kind === "comic";
+    $("introductionInput").disabled = item.kind === "comic";
+    $("typeInput").disabled = true;
+    if (item.metadata.cover) {
+      state.coverCandidate = item.metadata.cover;
+      $("coverHint").textContent = "Đang giữ bìa hiện tại. Chọn ảnh mới để thay thế.";
+      $("removeCoverButton").hidden = false;
+      void loadCoverPreview(item.metadata.cover);
+    }
+  }
   showStatus($("fileValidation"), "");
   showStatus($("uploadStatus"), "");
   setView("upload");
 }
 
+async function loadCoverPreview(cover) {
+  try {
+    const known = state.children.find(file => file.id === cover.driveFileId) || null;
+    const bytes = state.coverCache.get(cover.driveFileId) || await downloadDriveBinary(
+      fetch, state.token, state.root.id, cover.driveFileId, known
+    );
+    state.coverCache.set(cover.driveFileId, bytes);
+    showCoverPreview(bytes, cover.mimeType);
+  } catch (_) {
+    showStatus($("uploadStatus"), "Không tải được ảnh bìa hiện tại; sách vẫn được giữ nguyên.", true);
+  }
+}
+
+async function inspectCover(file) {
+  state.coverFile = null;
+  state.coverBytes = null;
+  if (!file) return;
+  const validation = validateCoverFile(file);
+  if (!validation.ok) {
+    const error = new Error(validation.message);
+    error.code = validation.code;
+    showStatus($("uploadStatus"), mapLibraryError(error), true);
+    $("coverInput").value = "";
+    return;
+  }
+  state.coverFile = file;
+  state.coverBytes = new Uint8Array(await file.arrayBuffer());
+  state.coverCandidate = {
+    name: file.name,
+    mimeType: validation.mimeType,
+    bytes: state.coverBytes,
+    source: "device"
+  };
+  state.coverRemoved = false;
+  showCoverPreview(state.coverBytes, validation.mimeType);
+  $("removeCoverButton").hidden = false;
+  $("coverHint").textContent = "Ảnh bìa mới đã sẵn sàng để lưu.";
+}
+
 async function inspectFile(file) {
   state.selectedFile = null;
+  state.selectedBinary = null;
   state.selectedCandidate = null;
+  const deviceCover = state.coverFile && state.coverBytes && state.coverCandidate?.source === "device"
+    ? {
+      file: state.coverFile,
+      bytes: state.coverBytes,
+      candidate: state.coverCandidate,
+      removed: state.coverRemoved
+    }
+    : null;
+  cleanupCoverPreview();
+  if (deviceCover) {
+    state.coverFile = deviceCover.file;
+    state.coverBytes = deviceCover.bytes;
+    state.coverCandidate = deviceCover.candidate;
+    state.coverRemoved = deviceCover.removed;
+    showCoverPreview(deviceCover.bytes, deviceCover.candidate.mimeType);
+    $("removeCoverButton").hidden = false;
+    $("coverHint").textContent = "Đang dùng bìa đã chọn từ thiết bị. Chọn ảnh mới để thay thế.";
+  }
   $("metadataForm").hidden = true;
 
   if (!file) {
@@ -501,16 +683,32 @@ async function inspectFile(file) {
       throw error;
     }
 
-    const entries = await readZipEntries(await file.arrayBuffer());
+    const binary = new Uint8Array(await file.arrayBuffer());
+    const entries = await readZipEntries(binary.buffer);
     if (validation.format === "epub") {
       validateEpubStructure(entries);
     } else {
       validateCbzStructure(entries);
     }
 
-    const candidate = await extractEmbeddedMetadata(file);
+    const candidate = await extractEmbeddedMetadata(file, entries);
     state.selectedFile = file;
+    state.selectedBinary = binary;
     state.selectedCandidate = candidate;
+    if (deviceCover) {
+      state.coverFile = deviceCover.file;
+      state.coverBytes = deviceCover.bytes;
+      state.coverCandidate = deviceCover.candidate;
+      state.coverRemoved = deviceCover.removed;
+      showCoverPreview(deviceCover.bytes, deviceCover.candidate.mimeType);
+      $("removeCoverButton").hidden = false;
+      $("coverHint").textContent = "Đang dùng bìa đã chọn từ thiết bị. Chọn ảnh mới để thay thế.";
+    } else if (candidate.cover?.bytes && candidate.cover.mimeType) {
+      state.coverCandidate = candidate.cover;
+      showCoverPreview(candidate.cover.bytes, candidate.cover.mimeType);
+      $("removeCoverButton").hidden = false;
+      $("coverHint").textContent = "Đang dùng bìa nhúng. Chọn ảnh mới để thay thế.";
+    }
 
     $("titleInput").value = candidate.title?.value || file.name.replace(/\.[^.]+$/, "");
     $("authorInput").value = candidate.author?.value || "";
@@ -534,17 +732,100 @@ async function inspectFile(file) {
   }
 }
 
+async function persistCover(itemId, coverSource) {
+  if (!coverSource?.bytes || !coverSource.mimeType) return null;
+  const validation = validateCoverFile({
+    name: coverSource.name || `cover.${coverExtension(coverSource.mimeType)}`,
+    size: coverSource.bytes.byteLength,
+    type: coverSource.mimeType
+  });
+  if (!validation.ok) throw new Error(validation.message);
+
+  const cover = await upsertDriveBinary(
+    fetch,
+    state.token,
+    state.root.id,
+    `cover-${itemId}.${coverExtension(validation.mimeType)}`,
+    coverSource.bytes,
+    validation.mimeType,
+    { contentKind: "cover", itemId }
+  );
+  return {
+    driveFileId: cover.id,
+    name: cover.name || `cover-${itemId}`,
+    mimeType: validation.mimeType,
+    size: coverSource.bytes.byteLength
+  };
+}
+
+function selectedCoverSource() {
+  if (state.coverRemoved) return null;
+  if (state.coverFile && state.coverBytes) {
+    return {
+      name: state.coverFile.name,
+      mimeType: state.coverFile.type,
+      bytes: state.coverBytes
+    };
+  }
+  return state.coverCandidate;
+}
+
+async function removeStoredCover(cover) {
+  if (!cover?.driveFileId) return;
+  try {
+    await deleteDriveFile(fetch, state.token, state.root.id, cover.driveFileId);
+  } catch (_) {
+    // Không làm mất metadata đã lưu nếu dọn file bìa cũ thất bại.
+  }
+}
+
+async function saveExistingItem(item, metadata) {
+  const previousCover = item.metadata.cover || null;
+  let cover = previousCover;
+  const source = selectedCoverSource();
+  if (state.coverRemoved) cover = null;
+  else if (state.coverFile || state.coverCandidate?.bytes) {
+    cover = await persistCover(item.itemId, source);
+  }
+
+  const next = mergeItemMetadata(item, { ...metadata, cover });
+  const saved = await upsertDriveJson(
+    fetch,
+    state.token,
+    state.root.id,
+    `item-${item.itemId}.json`,
+    next,
+    { contentKind: "item", itemId: item.itemId, state: "ready" }
+  );
+  void saved;
+  state.items = state.items.map(current =>
+    current.itemId === item.itemId ? next : current
+  );
+  if (previousCover?.driveFileId &&
+      previousCover.driveFileId !== next.metadata.cover?.driveFileId) {
+    await removeStoredCover(previousCover);
+  }
+  renderLibrary();
+  try {
+    await upsertCatalog();
+  } catch (_) {
+    // Metadata đã lưu; catalog sẽ được dựng lại ở lần tải sau.
+  }
+  setView("library");
+  showStatus($("libraryStatus"), "Đã lưu thay đổi mục.");
+}
+
 async function uploadBook(event) {
   event.preventDefault();
   const file = state.selectedFile;
-  if (!file || !state.root || !state.token) {
+  const editingItem = state.editingItem;
+  if ((!file && !editingItem) || !state.root || !state.token) {
     showStatus($("uploadStatus"), "Phiên đăng nhập hoặc file không còn hợp lệ.", true);
     return;
   }
 
   const button = $("uploadButton");
   button.disabled = true;
-
   const metadata = {
     title: $("titleInput").value,
     author: $("authorInput").value,
@@ -552,80 +833,63 @@ async function uploadBook(event) {
     introduction: $("introductionInput").value
   };
 
-  const itemId = crypto.randomUUID();
+  let itemId = "";
   let pendingFileId = "";
 
   try {
-    const pending = createPendingUpload({
-      file,
-      itemId,
-      metadata
-    });
+    if (editingItem) {
+      showStatus($("uploadStatus"), "Đang lưu thay đổi…");
+      await saveExistingItem(editingItem, metadata);
+      return;
+    }
 
+      itemId = crypto.randomUUID();
+    const pending = createPendingUpload({ file, itemId, metadata });
     showStatus($("uploadStatus"), "Đang ghi trạng thái pending…");
-
     const pendingDrive = await uploadDriveJson(
-      fetch,
-      state.token,
-      state.root.id,
-      `item-${itemId}.json`,
-      pending,
+      fetch, state.token, state.root.id, `item-${itemId}.json`, pending,
       { contentKind: "item", itemId, state: "pending" }
     );
     pendingFileId = pendingDrive.id;
 
     showStatus($("uploadStatus"), "Đang tải file sách lên Google Drive…");
-
     const binary = await uploadDriveBinary(
-      fetch,
-      state.token,
-      state.root.id,
-      file.name,
-      new Uint8Array(await file.arrayBuffer()),
+      fetch, state.token, state.root.id, file.name,
+      state.selectedBinary || new Uint8Array(await file.arrayBuffer()),
       file.type || (file.name.toLowerCase().endsWith(".epub")
-        ? "application/epub+zip"
-        : "application/vnd.comicbook+zip"),
+        ? "application/epub+zip" : "application/vnd.comicbook+zip"),
       { contentKind: "binary", itemId, format: pending.format }
     );
 
-    const ready = createItemMetadata({
-      file,
-      itemId,
-      driveFileId: binary.id,
-      metadata
-    });
-
-    await updateDriveTextContent(
-      fetch,
-      state.token,
-      state.root.id,
-      pendingFileId,
-      JSON.stringify(ready, null, 2),
-      JSON_MIME
-    );
-
-    state.items = newestByItemId([...state.items, ready]);
-    renderLibrary();
-
-    try {
-      await upsertCatalog();
-      showStatus($("uploadStatus"), "Đã thêm vào thư viện.");
-    } catch (_) {
-      const catalogError = new Error("Catalog chưa cập nhật.");
-      catalogError.code = "CATALOG_WRITE_FAILED";
-      showStatus($("uploadStatus"), mapLibraryError(catalogError), true);
+    let cover = null;
+    const source = selectedCoverSource();
+    if (source?.bytes) {
+      showStatus($("uploadStatus"), "Đang lưu ảnh bìa…");
+      cover = await persistCover(itemId, source);
     }
 
-    setView("library");
-    showStatus(
-      $("libraryStatus"),
-      "Đã thêm một mục mới. Catalog sẽ được dựng lại tự động."
+    const ready = createItemMetadata({
+      file, itemId, driveFileId: binary.id, metadata: { ...metadata, cover }
+    });
+    await updateDriveTextContent(
+      fetch, state.token, state.root.id, pendingFileId,
+      JSON.stringify(ready, null, 2), JSON_MIME
     );
+    state.items = newestByItemId([...state.items, ready]);
+    renderLibrary();
+    try {
+      await upsertCatalog();
+    } catch (_) {
+      showStatus(
+        $("uploadStatus"),
+        "Mục đã được lưu nhưng catalog chưa cập nhật; sẽ dựng lại ở lần tải sau.",
+        true
+      );
+    }
+    setView("library");
+    showStatus($("libraryStatus"), "Đã thêm một mục mới.");
   } catch (error) {
-    const readyAlreadyCommitted =
-      state.items.some(item => item.itemId === itemId);
-
-    if (pendingFileId && !readyAlreadyCommitted) {
+    if (pendingFileId && !state.items.some(item => item.itemId === itemId)) {
       try {
         const failed = createItemMetadata({
           file,
@@ -635,12 +899,8 @@ async function uploadBook(event) {
           errorCode: error?.code || "UPLOAD_FAILED"
         });
         await updateDriveTextContent(
-          fetch,
-          state.token,
-          state.root.id,
-          pendingFileId,
-          JSON.stringify(failed, null, 2),
-          JSON_MIME
+          fetch, state.token, state.root.id, pendingFileId,
+          JSON.stringify(failed, null, 2), JSON_MIME
         );
       } catch (_) {
         // Không che lỗi gốc.
@@ -660,13 +920,19 @@ async function openReader(item) {
   showStatus($("readerStatus"), "Đang tải file…");
 
   try {
-    const binary = await downloadDriveBinary(
-      fetch, state.token, state.root.id, item.source.driveFileId
+    const known = state.children.find(file => file.id === item.source.driveFileId) || null;
+    const binary = state.binaryCache.get(item.source.driveFileId) || await downloadDriveBinary(
+      fetch, state.token, state.root.id, item.source.driveFileId, known
     );
+    setBinaryCache(item.source.driveFileId, binary);
     const entries = await readZipEntries(binary.buffer);
 
     if (item.format === "epub") {
       state.epub = await readEpubPackage(entries);
+      state.epub.navigation = await readEpubNavigation(
+        state.epub,
+        { readHeadings: !state.epub.nav && state.epub.spine.length <= 40 }
+      );
       $("epubReader").hidden = false;
       $("epubNavigation").hidden = false;
       $("cbzReader").hidden = true;
@@ -678,19 +944,32 @@ $("epubReader").dir = "ltr";
 $("epubNavigation").dir = "ltr";
       $("zoomButton").hidden = true;
 
-      const select = $("chapterSelect");
-      select.replaceChildren();
-      state.epub.spine.forEach((chapter, index) => {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = `${index + 1}. ${chapter.href}`;
-        select.append(option);
+      const customNavigation = item.metadata.navigation?.entries || [];
+      state.epub.navigation = state.epub.navigation.map(entry => {
+        const custom = customNavigation.find(value => value.spineIndex === entry.spineIndex);
+        return custom ? { ...entry, label: custom.label || entry.label, hidden: custom.hidden } : entry;
       });
 
+      const select = $("chapterSelect");
+      select.replaceChildren();
+      visibleNavigationEntries(state.epub.navigation).forEach(chapter => {
+        const option = document.createElement("option");
+        option.value = String(chapter.spineIndex);
+        option.textContent = `${chapter.spineIndex + 1}. ${chapter.label}`;
+        select.append(option);
+      });
+      $("chapterEditButton").hidden = false;
+      $("epubLocationControl").hidden = false;
+      $("epubLocationInput").value = "";
+      $("cbzPageControl").hidden = true;
+      $("chapterEditor").hidden = true;
+
       const saved = state.progress.get(item.itemId);
-      const start = saved?.format === "epub"
+      const firstVisible = visibleNavigationEntries(state.epub.navigation)[0]?.spineIndex ?? 0;
+      const requestedStart = saved?.format === "epub"
         ? Math.max(0, Math.min(saved.locator.spineIndex, state.epub.spine.length - 1))
-        : 0;
+        : firstVisible;
+      const start = resolveNavigationIndex(state.epub.navigation, requestedStart);
       select.value = String(start);
       await renderEpubChapter(Number(select.value));
     } else {
@@ -699,6 +978,12 @@ $("epubNavigation").dir = "ltr";
       $("epubNavigation").hidden = true;
       $("cbzReader").hidden = false;
       $("epubChapterControl").hidden = true;
+      $("epubLocationControl").hidden = true;
+      $("epubLocationText").textContent = "";
+      $("chapterEditButton").hidden = true;
+      $("chapterEditor").hidden = true;
+      $("cbzPageControl").hidden = false;
+      $("cbzPageInput").value = "";
       $("fontControl").hidden = true;
       $("directionControl").hidden = false;
       $("zoomButton").hidden = false;
@@ -727,6 +1012,9 @@ $("epubNavigation").dir = "ltr";
 }
 
 async function renderEpubChapter(index) {
+  const safeIndex = resolveNavigationIndex(state.epub.navigation, index);
+  if (safeIndex < 0) return;
+  index = safeIndex;
   const chapter = await extractEpubChapter(state.epub, index);
   const article = $("epubReader");
   article.replaceChildren();
@@ -775,14 +1063,19 @@ async function renderEpubChapter(index) {
     const targetIndex = state.epub.spine.findIndex(item =>
       item.path.endsWith(target) || item.href === target
     );
+    const visibleTarget = targetIndex >= 0
+      ? visibleNavigationEntries(state.epub.navigation).find(entry =>
+        entry.spineIndex === targetIndex
+      )
+      : null;
 
-    if (targetIndex >= 0) {
-      link.dataset.chapterIndex = String(targetIndex);
+    if (visibleTarget) {
+      link.dataset.chapterIndex = String(visibleTarget.spineIndex);
       link.removeAttribute("href");
       link.addEventListener("click", event => {
         event.preventDefault();
-        $("chapterSelect").value = String(targetIndex);
-        renderEpubChapter(targetIndex);
+        $("chapterSelect").value = String(visibleTarget.spineIndex);
+        void renderEpubChapter(visibleTarget.spineIndex);
       });
     } else {
       link.removeAttribute("href");
@@ -806,20 +1099,24 @@ async function renderEpubChapter(index) {
     article.scrollTop = scrollable * savedRatio;
   });
 
+  const visible = visibleNavigationEntries(state.epub.navigation);
+  const visiblePosition = visible.findIndex(entry => entry.spineIndex === index);
   $("epubChapterCounter").textContent =
-    `${index + 1} / ${state.epub.spine.length}`;
-  $("epubPreviousButton").disabled = index <= 0;
-  $("epubNextButton").disabled = index >= state.epub.spine.length - 1;
+    `${visiblePosition + 1} / ${visible.length} · mục ${index + 1}/${state.epub.spine.length}`;
+  $("epubPreviousButton").disabled = visiblePosition <= 0;
+  $("epubNextButton").disabled = visiblePosition >= visible.length - 1;
 
   const percentage = state.epub.spine.length
     ? Math.min(1, (index + savedRatio) / state.epub.spine.length)
     : 1;
+  updateEpubLocation(index, savedRatio);
 
   saveProgress({
     type: "epub",
     spineIndex: index,
     href: chapter.path,
     scrollRatio: savedRatio,
+    estimatedPage: epubEstimatedPage(index, savedRatio),
     percentage
   });
 }
@@ -828,19 +1125,93 @@ function currentEpubIndex() {
   return Number($("chapterSelect").value || 0);
 }
 
+function epubEstimatedPage(index = currentEpubIndex(), ratio = 0) {
+  const total = Math.max(1, state.epub?.spine.length || 1);
+  return Math.max(1, Math.min(100, Math.round(((index + ratio) / total) * 100)));
+}
+
+function updateEpubLocation(index, ratio) {
+  const page = epubEstimatedPage(index, ratio);
+  $("epubLocationInput").value = String(page);
+  $("epubLocationText").textContent = `Vị trí ước lượng ${page}/100 · ${Math.round((page / 100) * 100)}%`;
+}
+
+function jumpEpubLocation(value) {
+  if (!state.epub) return;
+  const page = Math.max(1, Math.min(100, Number(value) || 1));
+  const visible = visibleNavigationEntries(state.epub.navigation);
+  if (!visible.length) return;
+  const position = ((page - 1) / 99) * visible.length;
+  const visibleIndex = Math.min(visible.length - 1, Math.floor(position));
+  const index = visible[visibleIndex].spineIndex;
+  $("chapterSelect").value = String(index);
+  state.epubLocationRatio = position - visibleIndex;
+  void renderEpubChapter(index);
+}
+
+function openChapterEditor() {
+  if (!state.epub || !state.currentReader) return;
+  const rows = $("chapterEditorRows");
+  rows.replaceChildren();
+  state.epub.navigation.forEach(entry => {
+    const row = document.createElement("div");
+    row.className = "chapter-editor-row";
+    const label = document.createElement("input");
+    label.value = entry.label;
+    label.maxLength = 300;
+    label.dataset.index = String(entry.spineIndex);
+    const hidden = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = entry.hidden;
+    checkbox.dataset.index = String(entry.spineIndex);
+    hidden.append(checkbox, " Ẩn mục");
+    row.append(document.createTextNode(`${entry.spineIndex + 1}. `), label, hidden);
+    rows.append(row);
+  });
+  $("chapterEditor").hidden = false;
+}
+
+async function saveChapterEditor() {
+  const item = state.currentReader;
+  if (!item || !state.epub) return;
+  const entries = [...$("chapterEditorRows").querySelectorAll("input[data-index]")]
+    .filter(input => input.type !== "checkbox")
+    .map(input => {
+      const index = Number(input.dataset.index);
+      const hidden = $("chapterEditorRows").querySelector(
+        `input[type="checkbox"][data-index="${index}"]`
+      );
+      return { spineIndex: index, label: input.value.trim(), hidden: Boolean(hidden?.checked) };
+    });
+  try {
+    const next = mergeItemMetadata(item, { navigation: { version: 1, entries } });
+    await upsertDriveJson(
+      fetch, state.token, state.root.id, `item-${item.itemId}.json`, next,
+      { contentKind: "item", itemId: item.itemId, state: "ready" }
+    );
+    state.currentReader = next;
+    state.items = state.items.map(value => value.itemId === next.itemId ? next : value);
+    $("chapterEditorStatus").textContent = "Đã lưu lớp điều hướng.";
+    $("chapterEditor").hidden = true;
+    await openReader(next);
+  } catch (error) {
+    showStatus($("chapterEditorStatus"), mapLibraryError(error), true);
+  }
+}
+
 function changeEpubChapter(delta) {
   if (!state.epub) return;
 
-  const next = Math.max(
-    0,
-    Math.min(
-      state.epub.spine.length - 1,
-      currentEpubIndex() + delta
-    )
+  const next = shiftNavigationIndex(
+    state.epub.navigation,
+    currentEpubIndex(),
+    delta
   );
+  if (next < 0) return;
 
   $("chapterSelect").value = String(next);
-  renderEpubChapter(next);
+  void renderEpubChapter(next);
 }
 
 async function renderCbzPage(index) {
@@ -851,6 +1222,7 @@ async function renderCbzPage(index) {
   const image = $("cbzImage");
   image.src = url;
   image.alt = `Trang ${index + 1}: ${page.name}`;
+  $("cbzPageInput").value = String(index + 1);
   $("pageCounter").textContent = `${index + 1} / ${state.cbz.pages.length}`;
   $("previousButton").disabled = index <= 0;
   $("nextButton").disabled = index >= state.cbz.pages.length - 1;
@@ -938,12 +1310,15 @@ function saveEpubScrollProgress() {
     const scrollRatio = maxScroll ? article.scrollTop / maxScroll : 0;
     const index = currentEpubIndex();
     const chapter = state.epub.spine[index];
+    const ratio = Math.max(0, Math.min(1, scrollRatio));
+    updateEpubLocation(index, ratio);
 
     saveProgress({
       type: "epub",
       spineIndex: index,
       href: chapter.path,
-      scrollRatio: Math.max(0, Math.min(1, scrollRatio)),
+      scrollRatio: ratio,
+      estimatedPage: epubEstimatedPage(index, ratio),
       percentage: state.epub.spine.length
         ? Math.min(
             1,
@@ -978,6 +1353,12 @@ function retryLogin() {
   state.identity = null;
   setLoggedOutUi();
   login();
+}
+
+function jumpCbzPage(value) {
+  if (!state.cbz) return;
+  const page = Math.max(1, Math.min(state.cbz.pages.length, Number(value) || 1));
+  void renderCbzPage(page - 1);
 }
 
 function changePage(delta) {
@@ -1022,6 +1403,17 @@ $("addButton").addEventListener("click", showUpload);
 $("emptyAddButton").addEventListener("click", showUpload);
 $("cancelUploadButton").addEventListener("click", () => setView("library"));
 $("fileInput").addEventListener("change", event => inspectFile(event.target.files[0]));
+$("coverInput").addEventListener("change", event => void inspectCover(event.target.files[0]));
+$("removeCoverButton").addEventListener("click", () => {
+  state.coverFile = null;
+  state.coverBytes = null;
+  state.coverCandidate = null;
+  state.coverRemoved = true;
+  cleanupCoverPreview();
+  $("coverInput").value = "";
+  $("removeCoverButton").hidden = true;
+  $("coverHint").textContent = "Bìa sẽ được xóa khỏi metadata; file sách không bị xóa.";
+});
 $("metadataForm").addEventListener("submit", uploadBook);
 $("searchInput").addEventListener("input", renderLibrary);
 $("kindFilter").addEventListener("change", renderLibrary);
@@ -1033,6 +1425,14 @@ $("readerBackButton").addEventListener("click", () => {
 $("chapterSelect").addEventListener("change", event =>
   renderEpubChapter(Number(event.target.value))
 );
+$("epubLocationInput").addEventListener("change", event =>
+  jumpEpubLocation(event.target.value)
+);
+$("cbzPageInput").addEventListener("change", event =>
+  jumpCbzPage(event.target.value)
+);
+$("chapterEditButton").addEventListener("click", openChapterEditor);
+$("saveChapterButton").addEventListener("click", () => void saveChapterEditor());
 
 $("epubPreviousButton").addEventListener("click", () =>
   changeEpubChapter(-1)

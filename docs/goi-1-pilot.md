@@ -193,13 +193,24 @@ Mỗi lỗi phải:
 - không hiển thị token hoặc stack trace;
 - có retry hoặc đăng nhập lại phù hợp.
 
+## Hành vi mới trong pilot
+
+- Metadata item và progress được tải song song sau khi danh sách children đã có; reload không ghi lại `catalog.json` chỉ để hiển thị thư viện.
+- Binary sách được cache tối đa trong bộ nhớ tab cho các lần mở gần nhất. Cache bị xóa khi đăng xuất; không cache token và không dùng chung giữa tài khoản.
+- EPUB lấy nhãn từ mục lục `nav` nếu có, sau đó thử tiêu đề `h1`–`h3` trong tài liệu, rồi dùng fallback như `Phần mở đầu`/`Chương N`. Tên file kỹ thuật không được dùng khi có nhãn tốt hơn.
+- EPUB có ô `Trang ước lượng (1–100)`, phần trăm và vị trí chương+đoạn. Đây là vị trí ước lượng cho văn bản reflow, không phải số trang in cố định; progress cũ theo `spineIndex`/`href` vẫn được dùng.
+- CBZ giữ số trang thật và có thể nhập trực tiếp số trang.
+- Ảnh bìa JPG/PNG/WEBP/GIF tối đa 5 MiB có thể chọn từ thiết bị, xem trước, thay hoặc xóa trong lúc thêm/sửa. Bìa được lưu thành file Drive quản lý riêng và tham chiếu trong item metadata; xóa bìa không xóa file sách. Nếu có bìa nhúng, ứng dụng giữ bìa đó cho tới khi chọn thay thế.
+- `Chỉnh mục` chỉ đổi nhãn và ẩn/hiện spine item trong lớp metadata điều hướng. Không sửa, gộp hoặc tách nội dung trong EPUB gốc.
+
 ## Giới hạn đã biết
 
 - Reload cần đăng nhập lại vì GIS token chỉ giữ trong memory.
 - CSS nội bộ EPUB bị loại.
 - Một số EPUB dùng layout phức tạp có thể hiển thị không hoàn toàn như trình đọc chuyên dụng.
-- Không lưu bìa trích xuất vào Drive.
+- Việc gộp/tách chương theo nội dung chưa triển khai trong pilot; làm ở lớp metadata mà không sửa EPUB chỉ có thể đổi điểm điều hướng, không tạo nội dung mới.
 - Không mở PDF.
 - Không quét file người dùng tự chép vào Drive ngoài phạm vi `drive.file`.
 - Binary orphan sau một lỗi mạng bất thường có thể cần dọn thủ công; app không tự xóa để tránh xóa nhầm dữ liệu.
 - Catalog là index, không phải nguồn sự thật; item metadata mới là nguồn chính.
+- Chưa đo được thời gian end-to-end với tài khoản Google/Drive thật trong môi trường này. GitHub Pages không xử lý file; thời gian còn phụ thuộc mạng, kích thước ZIP, giải nén trên trình duyệt và giới hạn Drive API.

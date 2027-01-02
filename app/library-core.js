@@ -1,8 +1,15 @@
 export const SCHEMA_VERSION = 1;
 export const MAX_PILOT_FILE_SIZE = 100 * 1024 * 1024;
 export const MAX_METADATA_BYTES = 64 * 1024;
+export const MAX_COVER_SIZE = 5 * 1024 * 1024;
 export const MAX_CATALOG_ITEMS = 5000;
 export const SUPPORTED_FORMATS = Object.freeze(["epub", "cbz"]);
+export const COVER_MIME_TYPES = Object.freeze([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif"
+]);
 
 const EXTENSION_MIME = Object.freeze({
   epub: "application/epub+zip",
@@ -25,6 +32,59 @@ function cleanText(value, max = 10000) {
     : "";
 }
 
+function cleanCover(value) {
+  if (!isObject(value) || !nonEmptyString(value.driveFileId, 200)) return null;
+  if (!COVER_MIME_TYPES.includes(value.mimeType) ||
+      !Number.isFinite(value.size) || value.size <= 0 ||
+      value.size > MAX_COVER_SIZE) return null;
+  return {
+    driveFileId: value.driveFileId,
+    name: cleanText(value.name, 240),
+    mimeType: value.mimeType,
+    size: value.size
+  };
+}
+
+function cleanNavigation(value) {
+  if (!isObject(value) || !Array.isArray(value.entries)) return null;
+  const entries = value.entries
+    .filter(entry => isObject(entry) && Number.isInteger(entry.spineIndex) &&
+      entry.spineIndex >= 0)
+    .slice(0, 10000)
+    .map(entry => ({
+      spineIndex: entry.spineIndex,
+      label: cleanText(entry.label, 300),
+      hidden: Boolean(entry.hidden)
+    }));
+  return { version: 1, entries };
+}
+
+export function visibleNavigationEntries(navigation = []) {
+  return (Array.isArray(navigation) ? navigation : [])
+    .filter(entry => entry && !entry.hidden)
+    .sort((a, b) => a.spineIndex - b.spineIndex);
+}
+
+export function resolveNavigationIndex(navigation = [], requestedIndex = 0) {
+  const visible = visibleNavigationEntries(navigation);
+  if (!visible.length) return -1;
+  const exact = visible.find(entry => entry.spineIndex === requestedIndex);
+  if (exact) return exact.spineIndex;
+  return visible.reduce((nearest, entry) =>
+    Math.abs(entry.spineIndex - requestedIndex) <
+      Math.abs(nearest.spineIndex - requestedIndex) ? entry : nearest
+  ).spineIndex;
+}
+
+export function shiftNavigationIndex(navigation = [], currentIndex = 0, delta = 0) {
+  const visible = visibleNavigationEntries(navigation);
+  if (!visible.length) return -1;
+  const resolved = resolveNavigationIndex(visible, currentIndex);
+  const position = visible.findIndex(entry => entry.spineIndex === resolved);
+  const next = Math.max(0, Math.min(visible.length - 1, position + delta));
+  return visible[next].spineIndex;
+}
+
 function now() {
   return new Date().toISOString();
 }
@@ -40,6 +100,36 @@ function idValue() {
 export function formatFromName(name = "") {
   const match = String(name).toLowerCase().match(/\.([a-z0-9]+)$/);
   return match?.[1] || "";
+}
+
+export function validateCoverFile(file) {
+  if (!file || typeof file !== "object") {
+    return { ok: false, code: "COVER_MISSING", message: "Chưa chọn ảnh bìa." };
+  }
+
+  const name = String(file.name || "");
+  const extension = formatFromName(name);
+  const mimeType = COVER_MIME_TYPES.includes(file.type)
+    ? file.type
+    : extension === "jpg" || extension === "jpeg" ? "image/jpeg" :
+      extension === "png" ? "image/png" :
+      extension === "webp" ? "image/webp" :
+      extension === "gif" ? "image/gif" : "";
+
+  if (!mimeType) {
+    return {
+      ok: false,
+      code: "UNSUPPORTED_COVER",
+      message: "Ảnh bìa chỉ nhận JPG, PNG, WEBP hoặc GIF."
+    };
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, code: "EMPTY_COVER", message: "Ảnh bìa rỗng hoặc không có kích thước." };
+  }
+  if (file.size > MAX_COVER_SIZE) {
+    return { ok: false, code: "COVER_TOO_LARGE", message: "Ảnh bìa vượt giới hạn 5 MiB." };
+  }
+  return { ok: true, mimeType };
 }
 
 export function validateBookFile(file) {
@@ -122,7 +212,9 @@ export function createItemMetadata({
       language: cleanText(metadata.language?.value ?? metadata.language, 100),
       publisher: cleanText(metadata.publisher?.value ?? metadata.publisher, 1000),
       isbn: cleanText(metadata.isbn?.value ?? metadata.isbn, 100),
-      volume: cleanText(metadata.volume?.value ?? metadata.volume, 100)
+      volume: cleanText(metadata.volume?.value ?? metadata.volume, 100),
+      cover: cleanCover(metadata.cover),
+      navigation: cleanNavigation(metadata.navigation)
     },
     createdAt: metadata.createdAt || timestamp,
     updatedAt: timestamp,
@@ -153,6 +245,12 @@ export function validateItemMetadata(item) {
     if (item.source.size > MAX_PILOT_FILE_SIZE) errors.push("SOURCE_LIMIT");
   }
   if (!isObject(item.metadata)) errors.push("METADATA");
+  else {
+    if (item.metadata.cover !== undefined && item.metadata.cover !== null &&
+        !cleanCover(item.metadata.cover)) errors.push("COVER");
+    if (item.metadata.navigation !== undefined && item.metadata.navigation !== null &&
+        !cleanNavigation(item.metadata.navigation)) errors.push("NAVIGATION");
+  }
   if (!["ready", "pending", "error"].includes(item.state)) errors.push("STATE");
   if (!nonEmptyString(item.createdAt, 100) ||
       !nonEmptyString(item.updatedAt, 100)) {
@@ -174,6 +272,30 @@ export function isManagedDriveFile(file, contentKind) {
   if (contentKind === "item") return /^item-[^/]+\.json$/.test(name);
   if (contentKind === "progress") return /^progress-[^/]+\.json$/.test(name);
   return contentKind === "catalog" && name === "catalog.json";
+}
+
+export function mergeItemMetadata(item, changes = {}) {
+  if (!isObject(item) || !isObject(item.metadata)) {
+    throw new Error("Item metadata không hợp lệ");
+  }
+
+  return {
+    ...item,
+    metadata: {
+      ...item.metadata,
+      ...(changes.title !== undefined && { title: cleanText(changes.title, 1000) }),
+      ...(changes.author !== undefined && { author: cleanText(changes.author, 1000) }),
+      ...(changes.introduction !== undefined && {
+        introduction: cleanText(changes.introduction, 20000)
+      }),
+      ...(changes.volume !== undefined && { volume: cleanText(changes.volume, 100) }),
+      ...(changes.cover !== undefined && { cover: cleanCover(changes.cover) }),
+      ...(changes.navigation !== undefined && {
+        navigation: cleanNavigation(changes.navigation)
+      })
+    },
+    updatedAt: now()
+  };
 }
 
 export function buildCatalog(items, generatedAt = now()) {
@@ -272,6 +394,11 @@ export function validateProgress(progress) {
        progress.locator.percentage < 0 ||
        progress.locator.percentage > 1)) {
     errors.push("PERCENTAGE");
+  }
+  if (progress.locator?.estimatedPage !== undefined &&
+      (!Number.isInteger(progress.locator.estimatedPage) ||
+       progress.locator.estimatedPage < 1)) {
+    errors.push("ESTIMATED_PAGE");
   }
 
   return { ok: errors.length === 0, errors };

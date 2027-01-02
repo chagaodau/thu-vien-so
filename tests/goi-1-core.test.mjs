@@ -5,6 +5,7 @@ import {
   findOrCreateDriveRoot,
   listAllDriveChildren,
   uploadDriveBinary,
+  upsertDriveBinary,
   upsertDriveJson,
   downloadDriveBinary,
   updateDriveMetadata,
@@ -17,6 +18,7 @@ import {
   validateEpubStructure,
   validateCbzStructure,
   readEpubPackage,
+  readEpubNavigation,
   extractEpubChapter,
   sanitizeHtml,
   listCbzPages,
@@ -37,7 +39,13 @@ import {
   partitionedKey,
   clearSessionState,
   mapLibraryError,
-  isManagedDriveFile
+  isManagedDriveFile,
+  validateCoverFile,
+  MAX_COVER_SIZE,
+  mergeItemMetadata,
+  visibleNavigationEntries,
+  resolveNavigationIndex,
+  shiftNavigationIndex
 } from "../app/library-core.js";
 
 function storedZip(files) {
@@ -159,6 +167,23 @@ test("EPUB package, spine và chapter được đọc từ fixture ZIP", async (
   assert.doesNotMatch(chapter.html, /script/i);
 });
 
+test("EPUB navigation ưu tiên nhãn mục lục, rồi tiêu đề thật, rồi fallback đời thường", async () => {
+  const zip = storedZip({
+    "META-INF/container.xml": '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>',
+    "OPS/book.opf": '<package><manifest>' +
+      '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
+      '<item id="c1" href="text/technical_001.xhtml" media-type="application/xhtml+xml"/>' +
+      '<item id="c2" href="text/technical_002.xhtml" media-type="application/xhtml+xml"/>' +
+      '</manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+    "OPS/nav.xhtml": '<nav><ol><li><a href="text/technical_001.xhtml">Mở đầu</a></li></ol></nav>',
+    "OPS/text/technical_001.xhtml": '<html><body><h1>Bài học đầu tiên</h1></body></html>',
+    "OPS/text/technical_002.xhtml": '<html><body><h1>Chương về ánh sáng</h1></body></html>'
+  });
+  const pkg = await readEpubPackage(await readZipEntries(zip));
+  const navigation = await readEpubNavigation(pkg);
+  assert.deepEqual(navigation.map(entry => entry.label), ["Mở đầu", "Chương về ánh sáng"]);
+});
+
 test("EPUB chặn path traversal và sanitizer loại bỏ javascript", async () => {
   const bad = storedZip({
     "META-INF/container.xml":
@@ -193,6 +218,47 @@ test("CBZ natural sort và lấy đúng trang", async () => {
   const page = await extractCbzPage(entries, 1);
   assert.equal(page.name, "002.jpg");
   assert.deepEqual([...page.bytes], [2]);
+});
+
+test("bìa thiết bị bị giới hạn loại và kích thước trước khi upload", () => {
+  assert.equal(validateCoverFile({ name: "cover.jpg", type: "image/jpeg", size: 10 }).ok, true);
+  assert.equal(validateCoverFile({ name: "cover.svg", type: "image/svg+xml", size: 10 }).ok, false);
+  assert.equal(validateCoverFile({ name: "cover.jpg", type: "image/jpeg", size: MAX_COVER_SIZE + 1 }).code, "COVER_TOO_LARGE");
+});
+
+test("điều hướng EPUB bỏ qua mục ẩn ở mọi hướng", () => {
+  const navigation = [
+    { spineIndex: 0, label: "Mở đầu", hidden: false },
+    { spineIndex: 1, label: "Kỹ thuật", hidden: true },
+    { spineIndex: 2, label: "Chương 2", hidden: false },
+    { spineIndex: 3, label: "Kỹ thuật khác", hidden: true },
+    { spineIndex: 4, label: "Kết", hidden: false }
+  ];
+  assert.deepEqual(
+    visibleNavigationEntries(navigation).map(entry => entry.spineIndex),
+    [0, 2, 4]
+  );
+  assert.equal(resolveNavigationIndex(navigation, 1), 0);
+  assert.equal(resolveNavigationIndex(navigation, 3), 2);
+  assert.equal(shiftNavigationIndex(navigation, 0, 1), 2);
+  assert.equal(shiftNavigationIndex(navigation, 2, 1), 4);
+  assert.equal(shiftNavigationIndex(navigation, 4, 1), 4);
+});
+
+test("metadata điều hướng và bìa là phụ, giữ source/progress cũ", () => {
+  const item = createItemMetadata({
+    file: fakeFile("sach.epub", 100),
+    driveFileId: "book-drive",
+    metadata: { title: "Sách", cover: { driveFileId: "cover-1", mimeType: "image/jpeg", size: 3, name: "cover.jpg" } }
+  });
+  const next = mergeItemMetadata(item, {
+    navigation: { version: 1, entries: [{ spineIndex: 0, label: "Mở đầu", hidden: false }] },
+    cover: null
+  });
+  assert.equal(next.source.driveFileId, "book-drive");
+  assert.equal(next.metadata.cover, null);
+  assert.equal(next.metadata.navigation.entries[0].label, "Mở đầu");
+  assert.equal(validateItemMetadata(next).ok, true);
 });
 
 test("progress EPUB/CBZ được validate và resolve theo locator", () => {
@@ -325,6 +391,35 @@ test("Drive list phân trang toàn bộ children", async () => {
   const files = await listAllDriveChildren(fetchMock, "token", "root");
   assert.deepEqual(files.map(x => x.id), ["one", "two"]);
   assert.equal(calls, 2);
+});
+
+test("upsert bìa theo itemId cập nhật file cũ, không tạo bản sao khi tên thay đổi", async () => {
+  const requests = [];
+  const fetchMock = async (url, options = {}) => {
+    requests.push({ url: String(url), options });
+    if (String(url).includes("/files?") && !String(url).includes("upload")) {
+      return new Response(JSON.stringify({
+        files: [{
+          id: "cover-existing",
+          name: "cover-book-1.jpg",
+          parents: ["root"],
+          trashed: false,
+          appProperties: { contentKind: "cover", itemId: "book-1" }
+        }]
+      }), { status: 200 });
+    }
+    if (String(url).includes("/files/cover-existing?") && !String(url).includes("upload")) {
+      return new Response(JSON.stringify({ id: "cover-existing", parents: ["root"], trashed: false }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ id: "cover-existing" }), { status: 200 });
+  };
+
+  await upsertDriveBinary(
+    fetchMock, "token", "root", "cover-book-1.png", new Uint8Array([1]), "image/png",
+    { contentKind: "cover", itemId: "book-1" }
+  );
+  assert.equal(requests.some(request => request.options.method === "POST" && request.url.includes("upload")), false);
+  assert.equal(requests.some(request => request.options.method === "PATCH" && request.url.includes("cover-existing")), true);
 });
 
 test("upsert reload Gói 1 cập nhật file json cũ, không tạo file trùng", async () => {

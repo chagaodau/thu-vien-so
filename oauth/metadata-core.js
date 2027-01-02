@@ -195,6 +195,68 @@ export function validateCbzStructure(entries) {
   return true;
 }
 
+function plainLabel(value) {
+  return String(value || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+function fallbackChapterLabel(index, path) {
+  const name = String(path || "").split("/").pop() || "";
+  const technical = /^(?:titlepage|cover|nav|toc|contents?|index|en|[a-z]?\d+(?:[-_.].*)?)\.(?:x?html?|xml)$/i.test(name);
+  if (index === 0 && /(?:cover|titlepage)/i.test(name)) return "Trang bìa";
+  if (index === 0 && technical) return "Phần mở đầu";
+  if (index === 0) return "Phần mở đầu";
+  if (index === 1 && technical) return "Mục lục";
+  return `Chương ${index + 1}`;
+}
+
+export async function readEpubNavigation(packageData, { readHeadings = true } = {}) {
+  const labels = new Map();
+  if (packageData.nav) {
+    const entry = packageData.entries.get(packageData.nav.path);
+    if (entry) {
+      const html = await textOf(entry);
+      for (const match of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+        try {
+          const path = resolveRelative(packageData.nav.path, match[1]);
+          const label = plainLabel(match[2]);
+          if (label && !labels.has(path)) labels.set(path, label);
+        } catch (_) {
+          // Ignore malformed navigation targets; the spine remains usable.
+        }
+      }
+    }
+  }
+
+  return Promise.all(packageData.spine.map(async (item, index) => {
+    let contentLabel = "";
+    if (readHeadings && !labels.has(item.path)) {
+      try {
+        const chapter = await extractEpubChapter(packageData, index);
+        contentLabel = plainLabel(
+          chapter.html.match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i)?.[1]
+        );
+      } catch (_) {
+        contentLabel = "";
+      }
+    }
+    return {
+      spineIndex: index,
+      href: item.href,
+      path: item.path,
+      label: labels.get(item.path) || contentLabel || fallbackChapterLabel(index, item.path),
+      hidden: false
+    };
+  }));
+}
+
 export async function readEpubPackage(entries) {
   validateEpubStructure(entries);
   const container = await textOf(entries.get("META-INF/container.xml"));
@@ -323,13 +385,13 @@ export async function extractCbzPage(entries, page = 0) {
   };
 }
 
-export async function extractEmbeddedMetadata(file) {
+export async function extractEmbeddedMetadata(file, providedEntries = null) {
   const name = file.name || "";
   const lower = name.toLowerCase();
   const fallback = parseFilename(name);
 
   if (lower.endsWith(".epub") || lower.endsWith(".cbz")) {
-    const entries = await readZipEntries(await file.arrayBuffer());
+    const entries = providedEntries || await readZipEntries(await file.arrayBuffer());
 
     if (lower.endsWith(".epub")) {
       const pkg = await readEpubPackage(entries);
